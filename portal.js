@@ -91,11 +91,11 @@
     status.textContent = "";
     try {
       await api(form.dataset.endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-      window.location.assign("/dashboard.html");
+      (window.kxNavigate || ((u) => window.location.assign(u)))("/dashboard.html", "Dashboard");
     } catch (error) { status.textContent = error.message; }
   }
 
-  $("#account-button").addEventListener("click", () => state.user ? window.location.assign("/dashboard.html") : openAuth());
+  $("#account-button").addEventListener("click", () => state.user ? (window.kxNavigate || ((u) => window.location.assign(u)))("/dashboard.html", "Dashboard") : openAuth());
   $("#close-auth").addEventListener("click", closeAuth);
   $("#login-form").addEventListener("submit", submitAuth);
   $("#register-form").addEventListener("submit", submitAuth);

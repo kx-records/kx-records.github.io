@@ -3,10 +3,12 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#09090b">
+    <meta name="theme-color" content="#07070a">
     <title>KX Records — Dashboard</title>
+    <script src="kx-boot.js"></script>
     <link rel="stylesheet" href="portal.css">
     <link rel="stylesheet" href="dashboard.css">
+    <link rel="stylesheet" href="kx-theme.css">
   </head>
   <body>
     <header class="dashboard-header">
@@ -23,13 +25,13 @@
     </header>
 
     <main class="dashboard-main wrap">
-      <section class="dashboard-heading" aria-labelledby="dashboard-title">
-        <p class="eyebrow">Account workspace</p>
+      <section class="dashboard-heading" aria-labelledby="dashboard-title" data-reveal>
+        <p class="eyebrow" data-scramble>Account workspace</p>
         <h1 id="dashboard-title">Dashboard</h1>
         <p id="dashboard-user"></p>
       </section>
 
-      <section class="dashboard-section" aria-labelledby="submission-title">
+      <section class="dashboard-section" aria-labelledby="submission-title" data-reveal data-d="0.1">
         <div class="dashboard-section-head">
           <h2 id="submission-title">Submissions</h2>
           <a class="button button-small" href="/#submit">Submit demo</a>
@@ -43,7 +45,7 @@
         <div class="demo-list" id="demo-list"></div>
       </section>
 
-      <section class="dashboard-section" id="staff-panel" aria-labelledby="team-title" hidden>
+      <section class="dashboard-section" id="staff-panel" aria-labelledby="team-title" data-reveal data-d="0.2" hidden>
         <div class="dashboard-section-head">
           <h2 id="team-title">Team</h2>
           <p class="demo-meta">Review access and role assignments</p>
@@ -54,5 +56,6 @@
 
     <script src="config.js"></script>
     <script src="dashboard.js"></script>
+    <script src="kx-fx.js"></script>
   </body>
 </html>
