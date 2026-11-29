@@ -259,3 +259,103 @@ Confirm durable storage is mounted at `/app/data`, inspect the host service logs
 ### GitHub Pages shows an old frontend
 
 Wait for the Pages deployment to finish, hard-refresh with `Ctrl+Shift+R`, or open DevTools **Network** and confirm [config.js](config.js) returns the expected API URL.
+
+
+---
+
+# Discord bot integration (shared Render + Neon deployment)
+
+The Discord bot is an additional **Render Background Worker** in this same repository. It uses the existing `DATABASE_URL` (Neon PostgreSQL) and does not create a second database. The existing Render Web Service continues to run `npm start`.
+
+## What the bot shares with the website
+
+- `/submit queue` reads the exact `demos` rows created by the website.
+- `/submit review` updates `demos.status` and `demos.reviewer_name`; the website dashboard sees the new status immediately.
+- `/artist list` reads the website's existing `users` table and artist accounts.
+- `/label stats` reports live website accounts and demo counts.
+- Additional bot-only tables (`kx_releases`, `kx_tickets`, `kx_warnings`, `kx_xp`, `kx_jar`, `kx_settings`) are created automatically in the same Neon database.
+
+The bot does not duplicate user accounts or demo uploads. The existing website login and role system remain unchanged. Discord staff permissions are configured separately using Discord role IDs.
+
+## Add the bot as a Render Background Worker
+
+1. Push this merged repository to GitHub.
+2. In Render, choose **New → Background Worker**.
+3. Connect the same GitHub repository and branch as the existing website.
+4. If prompted for runtime, use the same Docker environment or Node 22 runtime as the web service.
+5. Set the worker's start command to:
+
+   ```bash
+   npm run bot
+   ```
+
+6. Add these environment variables to the worker. Reuse the existing Neon `DATABASE_URL` value from the website service:
+
+   ```dotenv
+   DATABASE_URL=the_same_Neon_connection_string_as_the_web_service
+   DISCORD_TOKEN=your_bot_token
+   DISCORD_CLIENT_ID=your_Discord_application_id
+   DISCORD_GUILD_ID=your_test_server_id
+   KX_DISCORD_STAFF_ROLE_IDS=discord_role_id_1,discord_role_id_2
+   ```
+
+   `DISCORD_GUILD_ID` is optional. It is useful during setup because guild slash commands update quickly. Remove it later if you want global commands.
+
+7. Deploy the worker. It does not need a public web port or persistent disk; Neon stores the bot's data.
+
+## Register Discord slash commands
+
+Register commands once after deployment (or locally with the same environment variables):
+
+```bash
+npm run register:bot
+```
+
+The registration command uses `DISCORD_GUILD_ID` if supplied; otherwise it registers global commands.
+
+## Discord Developer Portal
+
+Enable these Gateway Intents for the bot:
+
+- Server Members Intent
+- Message Content Intent
+
+Invite the bot with OAuth2 scopes `bot` and `applications.commands`. Suggested permissions:
+
+- View Channels, Send Messages, Embed Links, Read Message History
+- Manage Channels (ticket creation/deletion)
+- Manage Roles (autorole)
+- Moderate Members, Kick Members, Ban Members (moderation commands)
+- Manage Messages (optional; profanity filter)
+
+Place the bot role above roles it needs to assign or moderate. Do not grant Administrator unless needed.
+
+## Configure the bot in Discord
+
+1. `/ticket setup category:<your ticket category> staff_role:<your staff role>`
+2. `/ticket panel` in the channel where users should open tickets.
+3. `/config welcome-channel channel:<welcome channel>` (optional).
+4. `/config autorole role:<member role>` (optional).
+5. Set `KX_DISCORD_STAFF_ROLE_IDS` on the Render worker to comma-separated Discord role IDs for label staff commands. Server administrators always have access.
+
+## Commands
+
+- `/label info`, `/label stats`, `/label staff`
+- `/artist list`, `/artist find`
+- `/release add`, `/release list`, `/release upcoming`, `/release status`
+- `/submit queue`, `/submit review`
+- `/ticket panel`, `/ticket setup`, `/ticket claim`, `/ticket close`
+- `/config welcome-channel`, `/config autorole`
+- `/mod warn`, `/mod warnings`, `/mod timeout`, `/mod kick`, `/mod ban`
+- `/fun rank`, `/fun leaderboard`, `/fun jar`
+- `/help`
+
+## Important deployment notes
+
+- Keep the existing Render Web Service's start command as `npm start`. Only the new Background Worker uses `npm run bot`.
+- Both services must use the same Neon `DATABASE_URL`. Prefer Neon's pooled connection string for serverless/app workloads.
+- The bot's schema initialization only creates `kx_*` tables; it does not alter or delete the website's `users` or `demos` tables.
+- Do not add `DISCORD_TOKEN` to the GitHub repository, frontend `config.js`, or website JavaScript. Set it only as a secret on the Render Background Worker.
+- Existing `DISCORD_WEBHOOK_URL` behavior for new demo notifications is preserved. The bot worker's command review operates directly on the shared database.
+- The profanity filter is off unless `KX_DISCORD_PROFANITY_WORDS` contains a comma-separated list. Review the list carefully before enabling it.
+- `npm test` remains the existing website test command. `npm run bot` starts the separate Discord worker.

@@ -6,6 +6,7 @@ COPY package*.json ./
 RUN npm install --omit=dev
 
 COPY server.js ./
+COPY bot ./bot
 COPY index.html dashboard.html portal.css dashboard.css portal.js dashboard.js config.js ./
 
 RUN mkdir -p /app/data/uploads
