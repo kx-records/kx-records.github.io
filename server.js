@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const path = require("path");
+const net = require("net");
 const express = require("express");
 const session = require("express-session");
 const pgSession = require("connect-pg-simple")(session);
@@ -32,6 +33,10 @@ pool.on("error", (error) => console.error("Idle database connection error:", err
 const cleanRole = (role) => ["artist", "ar", "manager", "owner", "developer"].includes(role) ? role : "artist";
 const hasOwnerPower = (role) => ["owner", "developer"].includes(role);
 const staffRoles = ["ar", "manager", "owner", "developer"];
+// The one account allowed to use the admin panel. It must also be a seeded owner/developer account
+// (i.e. its email is KX_OWNER_EMAIL or KX_DEVELOPER_EMAIL), so nobody can claim it by registering.
+const adminEmail = (process.env.KX_ADMIN_EMAIL || "softmapyt@gmail.com").trim().toLowerCase();
+const isAdmin = (user) => Boolean(user && user.seeded && hasOwnerPower(user.role) && String(user.email).toLowerCase() === adminEmail);
 const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value));
 // Compared against when an email doesn't exist, so login timing doesn't reveal which emails have accounts.
 const DUMMY_HASH = bcrypt.hashSync("kx-dummy-password", 12);
@@ -64,6 +69,28 @@ async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS demos_user_idx ON demos (user_id);
     CREATE INDEX IF NOT EXISTS demos_submitted_idx ON demos (submitted_at DESC);
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key text PRIMARY KEY,
+      value jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS blocks (
+      id uuid PRIMARY KEY,
+      kind text NOT NULL,
+      value text NOT NULL,
+      reason text NOT NULL DEFAULT '',
+      created_by text NOT NULL DEFAULT '',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (kind, value)
+    );
+    CREATE TABLE IF NOT EXISTS admin_log (
+      id bigserial PRIMARY KEY,
+      at timestamptz NOT NULL DEFAULT now(),
+      actor text NOT NULL,
+      action text NOT NULL,
+      detail text NOT NULL DEFAULT '',
+      ip text NOT NULL DEFAULT ''
+    );
   `);
 }
 
@@ -136,7 +163,7 @@ app.use((request, response, next) => {
   response.set("Vary", "Origin");
   if (request.method === "OPTIONS") {
     response.set("Access-Control-Allow-Headers", "Content-Type");
-    response.set("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
+    response.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
     return response.sendStatus(204);
   }
   next();
@@ -157,6 +184,91 @@ app.use(session({
   rolling: true,
   cookie: sessionCookieOptions
 }));
+
+/* ===================== site controls: settings, blocks, maintenance ===================== */
+const DEFAULT_SETTINGS = {
+  maintenance: false,
+  maintenanceMessage: "We're making some upgrades. We'll be back shortly.",
+  registrationsOpen: true,
+  submissionsOpen: true,
+  announcement: ""
+};
+let settings = { ...DEFAULT_SETTINGS };
+let blockCache = { ips: new net.BlockList(), emails: new Set() };
+
+async function loadSettings() {
+  const { rows } = await pool.query("SELECT value FROM site_settings WHERE key = 'site'");
+  settings = { ...DEFAULT_SETTINGS, ...(rows[0] ? rows[0].value : {}) };
+}
+async function saveSettings(next) {
+  await pool.query(
+    `INSERT INTO site_settings (key, value) VALUES ('site', $1)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(next)]
+  );
+  settings = next;
+}
+
+const normalizeIp = (ip) => String(ip || "").replace(/^::ffff:/i, "");
+const ipFamily = (ip) => (net.isIPv4(ip) ? "ipv4" : net.isIPv6(ip) ? "ipv6" : null);
+// Accepts "1.2.3.4", "2001:db8::1", or CIDR ranges such as "1.2.3.0/24".
+function parseIpRule(input) {
+  const [address, prefix, extra] = normalizeIp(String(input || "").trim()).split("/");
+  const family = ipFamily(address);
+  if (!family || extra !== undefined) return null;
+  if (prefix === undefined) return { value: address, address, family };
+  if (!/^\d{1,3}$/.test(prefix) || Number(prefix) > (family === "ipv4" ? 32 : 128)) return null;
+  return { value: `${address}/${Number(prefix)}`, address, family, prefix: Number(prefix) };
+}
+function ruleList(rule) {
+  const list = new net.BlockList();
+  if (rule.prefix === undefined) list.addAddress(rule.address, rule.family);
+  else list.addSubnet(rule.address, rule.prefix, rule.family);
+  return list;
+}
+function ipIsBlocked(ip) {
+  const address = normalizeIp(ip);
+  const family = ipFamily(address);
+  return Boolean(family && blockCache.ips.check(address, family));
+}
+async function loadBlocks() {
+  const { rows } = await pool.query("SELECT kind, value FROM blocks");
+  const ips = new net.BlockList();
+  const emails = new Set();
+  for (const row of rows) {
+    if (row.kind === "email") emails.add(row.value);
+    else {
+      const rule = parseIpRule(row.value);
+      if (!rule) continue;
+      if (rule.prefix === undefined) ips.addAddress(rule.address, rule.family);
+      else ips.addSubnet(rule.address, rule.prefix, rule.family);
+    }
+  }
+  blockCache = { ips, emails };
+}
+const isEmailBlocked = (user) => Boolean(user && blockCache.emails.has(String(user.email).toLowerCase()) && !isAdmin(user));
+
+async function logAdmin(request, action, detail = "") {
+  try {
+    await pool.query("INSERT INTO admin_log (actor, action, detail, ip) VALUES ($1, $2, $3, $4)",
+      [request.user.email, action, String(detail).slice(0, 300), normalizeIp(request.ip)]);
+    await pool.query("DELETE FROM admin_log WHERE id < (SELECT COALESCE(MAX(id), 0) - 300 FROM admin_log)");
+  } catch (error) { console.error("Admin log failed:", error.message); }
+}
+
+// 1) Blocked networks get nothing from the API.
+app.use("/api", (request, response, next) => {
+  if (ipIsBlocked(request.ip)) return response.status(403).json({ error: "Access from your network has been restricted.", blocked: true });
+  next();
+});
+// 2) Maintenance mode: only the admin can use the API. Status/session checks stay open so the site can show the notice.
+app.use("/api", async (request, response, next) => {
+  if (!settings.maintenance) return next();
+  if (["/site-status", "/me", "/logout"].includes(request.path)) return next();
+  if (request.path === "/login" && String((request.body || {}).email || "").trim().toLowerCase() === adminEmail) return next();
+  if (isAdmin(await findUser(request.session.userId))) return next();
+  response.status(503).json({ error: settings.maintenanceMessage || DEFAULT_SETTINGS.maintenanceMessage, maintenance: true });
+});
 
 // New session id on every login/signup, so an id planted before login can't be reused afterwards.
 const signIn = (request, userId) => new Promise((resolve, reject) => {
@@ -179,6 +291,10 @@ async function requireAuth(request, response, next) {
   if (!user) {
     request.session.destroy(() => {});
     return response.status(401).json({ error: "Session is no longer valid." });
+  }
+  if (isEmailBlocked(user)) {
+    request.session.destroy(() => {});
+    return response.status(403).json({ error: "This account has been suspended." });
   }
   request.user = user;
   next();
@@ -253,9 +369,22 @@ function notifyDiscord(demo) {
   }).catch(() => {});
 }
 
+app.get("/api/site-status", (_request, response) => {
+  response.set("Cache-Control", "no-store");
+  response.json({
+    maintenance: settings.maintenance,
+    message: settings.maintenanceMessage,
+    announcement: settings.announcement,
+    registrationsOpen: settings.registrationsOpen,
+    submissionsOpen: settings.submissionsOpen
+  });
+});
+
 app.get("/api/me", async (request, response) => {
-  const user = await findUser(request.session.userId);
-  response.json({ user: user ? publicUser(user) : null });
+  response.set("Cache-Control", "no-store");
+  const found = await findUser(request.session.userId);
+  const user = found && !isEmailBlocked(found) ? found : null;
+  response.json({ user: user ? publicUser(user) : null, isAdmin: isAdmin(user) });
 });
 
 app.post("/api/register", async (request, response) => {
@@ -263,6 +392,8 @@ app.post("/api/register", async (request, response) => {
   const name = String(body.name || "").trim();
   const email = String(body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
+  if (!settings.registrationsOpen) return response.status(403).json({ error: "New registrations are temporarily closed." });
+  if (blockCache.emails.has(email)) return response.status(403).json({ error: "Registration isn't available for that email." });
   if (name.length < 2 || name.length > 80) return response.status(400).json({ error: "Enter a name between 2 and 80 characters." });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return response.status(400).json({ error: "Enter a valid email address." });
   if (password.length < 10) return response.status(400).json({ error: "Password must be at least 10 characters." });
@@ -291,6 +422,7 @@ app.post("/api/login", async (request, response) => {
   const user = rows[0];
   const passwordMatches = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
   if (!user || !passwordMatches) return response.status(401).json({ error: "Email or password is incorrect." });
+  if (isEmailBlocked(user)) return response.status(403).json({ error: "This account has been suspended." });
   await signIn(request, user.id);
   response.json({ user: publicUser(user) });
 });
@@ -310,7 +442,10 @@ app.get("/api/demos", requireAuth, async (request, response) => {
   response.json({ demos: rows.map(publicDemo) });
 });
 
-app.post("/api/demos", requireAuth, upload.single("demoFile"), async (request, response) => {
+app.post("/api/demos", requireAuth, (_request, response, next) => {
+  if (!settings.submissionsOpen) return response.status(403).json({ error: "Demo submissions are temporarily closed." });
+  next();
+}, upload.single("demoFile"), async (request, response) => {
   const body = request.body || {};
   const artistName = String(body.artistName || "").trim().slice(0, 120);
   const trackTitle = String(body.trackTitle || "").trim().slice(0, 160);
@@ -382,6 +517,110 @@ app.patch("/api/users/:id/role", requireAuth, requireStaff, async (request, resp
   response.json({ user: publicUser({ ...target, role: targetRole }) });
 });
 
+/* ===================== admin panel API (softmapyt only) ===================== */
+// Non-admins get a plain 404 so the panel's existence isn't advertised.
+function requireAdmin(request, response, next) {
+  if (!isAdmin(request.user)) return response.status(404).json({ error: "Not found." });
+  next();
+}
+const adminOnly = [requireAuth, requireAdmin];
+
+app.get("/api/admin/overview", ...adminOnly, async (_request, response) => {
+  const [users, blocks, log, demoStats] = await Promise.all([
+    pool.query(`SELECT u.id, u.name, u.email, u.role, u.created_at, (SELECT count(*) FROM demos d WHERE d.user_id = u.id)::int AS demos
+                FROM users u ORDER BY u.created_at DESC LIMIT 500`),
+    pool.query("SELECT id, kind, value, reason, created_by, created_at FROM blocks ORDER BY created_at DESC"),
+    pool.query("SELECT at, actor, action, detail, ip FROM admin_log ORDER BY id DESC LIMIT 60"),
+    pool.query("SELECT status, count(*)::int AS n FROM demos GROUP BY status")
+  ]);
+  const byStatus = Object.fromEntries(demoStats.rows.map((row) => [row.status, row.n]));
+  response.json({
+    settings,
+    stats: { users: users.rowCount, demos: Object.values(byStatus).reduce((a, b) => a + b, 0), pending: byStatus.pending || 0, approved: byStatus.approved || 0, rejected: byStatus.rejected || 0, blocks: blocks.rowCount },
+    users: users.rows.map((row) => ({
+      id: row.id, name: row.name, email: row.email, role: row.role, demos: row.demos,
+      createdAt: new Date(row.created_at).toISOString(), blocked: blockCache.emails.has(row.email.toLowerCase()), protected: row.email.toLowerCase() === adminEmail
+    })),
+    blocks: blocks.rows.map((row) => ({ id: row.id, kind: row.kind, value: row.value, reason: row.reason, createdBy: row.created_by, createdAt: new Date(row.created_at).toISOString() })),
+    log: log.rows.map((row) => ({ at: new Date(row.at).toISOString(), actor: row.actor, action: row.action, detail: row.detail, ip: row.ip })),
+    yourIp: normalizeIp(_request.ip)
+  });
+});
+
+app.put("/api/admin/settings", ...adminOnly, async (request, response) => {
+  const body = request.body || {};
+  const next = { ...settings };
+  for (const key of ["maintenance", "registrationsOpen", "submissionsOpen"]) if (typeof body[key] === "boolean") next[key] = body[key];
+  if (typeof body.maintenanceMessage === "string") next.maintenanceMessage = body.maintenanceMessage.trim().slice(0, 500) || DEFAULT_SETTINGS.maintenanceMessage;
+  if (typeof body.announcement === "string") next.announcement = body.announcement.trim().slice(0, 300);
+  const changes = Object.keys(next).filter((key) => next[key] !== settings[key]).map((key) => `${key}=${String(next[key]).slice(0, 80)}`);
+  await saveSettings(next);
+  if (changes.length) await logAdmin(request, "settings", changes.join(", "));
+  response.json({ settings });
+});
+
+app.post("/api/admin/blocks", ...adminOnly, async (request, response) => {
+  const body = request.body || {};
+  const kind = String(body.kind || "");
+  const reason = String(body.reason || "").trim().slice(0, 200);
+  let value;
+  if (kind === "ip") {
+    const rule = parseIpRule(body.value);
+    if (!rule) return response.status(400).json({ error: "Enter a valid IPv4/IPv6 address or CIDR range (e.g. 203.0.113.0/24)." });
+    const mine = normalizeIp(request.ip);
+    if (ipFamily(mine) && ruleList(rule).check(mine, ipFamily(mine))) return response.status(400).json({ error: "That would block your own connection." });
+    value = rule.value;
+  } else if (kind === "email") {
+    value = String(body.value || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value.length > 254) return response.status(400).json({ error: "Enter a valid email address." });
+    const { rows } = await pool.query("SELECT role, seeded FROM users WHERE email = $1", [value]);
+    if (value === adminEmail || (rows[0] && rows[0].seeded && hasOwnerPower(rows[0].role))) return response.status(400).json({ error: "Owner and developer accounts can't be blocked." });
+  } else {
+    return response.status(400).json({ error: "Block type must be ip or email." });
+  }
+  await pool.query(
+    "INSERT INTO blocks (id, kind, value, reason, created_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (kind, value) DO UPDATE SET reason = EXCLUDED.reason",
+    [crypto.randomUUID(), kind, value, reason, request.user.email]
+  );
+  await loadBlocks();
+  if (kind === "email") await killSessions("sess->>'userId' IN (SELECT id::text FROM users WHERE email = $1)", [value]);
+  await logAdmin(request, "block", `${kind} ${value}${reason ? ` — ${reason}` : ""}`);
+  response.status(201).json({ ok: true });
+});
+
+app.delete("/api/admin/blocks/:id", ...adminOnly, async (request, response) => {
+  if (!isUuid(request.params.id)) return response.sendStatus(404);
+  const { rows } = await pool.query("DELETE FROM blocks WHERE id = $1 RETURNING kind, value", [request.params.id]);
+  if (!rows[0]) return response.sendStatus(404);
+  await loadBlocks();
+  await logAdmin(request, "unblock", `${rows[0].kind} ${rows[0].value}`);
+  response.json({ ok: true });
+});
+
+async function killSessions(where, params) {
+  try { return (await pool.query(`DELETE FROM session WHERE ${where}`, params)).rowCount; }
+  catch (error) { console.error("Could not clear sessions:", error.message); return 0; }
+}
+app.post("/api/admin/users/:id/signout", ...adminOnly, async (request, response) => {
+  const target = await findUser(request.params.id);
+  if (!target) return response.sendStatus(404);
+  const count = await killSessions("sess->>'userId' = $1 AND sid <> $2", [target.id, request.sessionID]);
+  await logAdmin(request, "signout", `${target.email} (${count} sessions)`);
+  response.json({ ok: true, count });
+});
+app.post("/api/admin/signout-all", ...adminOnly, async (request, response) => {
+  const count = await killSessions("sid <> $1", [request.sessionID]);
+  await logAdmin(request, "signout-all", `${count} sessions`);
+  response.json({ ok: true, count });
+});
+
+// On the Node host the panel page itself is only served to the admin.
+app.get("/admin.html", async (request, response) => {
+  const user = await findUser(request.session.userId);
+  if (!isAdmin(user)) return response.sendStatus(404);
+  response.sendFile(path.join(root, "admin.html"));
+});
+
 app.get("/dashboard.html", requirePageAuth, (_request, response) => {
   response.sendFile(path.join(root, "dashboard.html"));
 });
@@ -414,6 +653,10 @@ app.use((error, _request, response, _next) => {
 (async () => {
   await initDb();
   await ensurePrivilegedAccounts();
+  await loadSettings();
+  await loadBlocks();
+  // Re-read periodically so edits made through another instance or directly in Neon are picked up.
+  setInterval(() => { loadSettings().catch(() => {}); loadBlocks().catch(() => {}); }, 60 * 1000).unref();
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, () => console.log(`KX Records portal listening on http://localhost:${port}`));
 })().catch((error) => {

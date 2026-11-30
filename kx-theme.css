@@ -298,6 +298,45 @@ html.js [data-reveal].is-visible, html.kx-reveal-all [data-reveal] { opacity: 1;
 .staff-row select { border-color: rgba(186, 145, 255, .3); }
 .empty-state { border-color: rgba(186, 145, 255, .3); }
 
+/* ---------- maintenance wall / announcement / admin pill (injected by kx-fx.js) ---------- */
+.kx-wall {
+  position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 24px; overflow: auto;
+  background: radial-gradient(ellipse at 50% 30%, rgba(111, 61, 164, .35), rgba(5, 4, 8, .96) 60%), rgba(5, 4, 8, .97);
+  backdrop-filter: blur(14px); animation: kx-wall-in .7s var(--ease) both;
+}
+@keyframes kx-wall-in { from { opacity: 0; filter: blur(10px); } }
+.kx-wall-card { width: min(520px, 100%); padding: clamp(28px, 6vw, 48px); text-align: center; border: 1px solid rgba(186, 145, 255, .35);
+  background: linear-gradient(160deg, rgba(24, 18, 36, .92), rgba(10, 8, 15, .95)); box-shadow: 0 40px 120px #000, 0 0 80px rgba(161, 106, 255, .2); }
+.kx-wall-kx { font: 900 72px/.8 var(--sans); letter-spacing: -.15em; color: #fff; margin: 4px 0 22px; transform: skew(-5deg);
+  text-shadow: 0 0 40px rgba(161, 106, 255, .8), 3px 0 var(--pink), -3px 0 var(--cyan); animation: kx-float2 4s ease-in-out infinite; }
+@keyframes kx-float2 { 50% { transform: skew(-5deg) translateY(-8px); } }
+.kx-wall .eyebrow { display: inline-flex; align-items: center; gap: 10px; }
+.kx-wall h2 { margin: 14px 0 12px; font-size: clamp(30px, 6vw, 44px); font-weight: 600; letter-spacing: -.05em; line-height: 1.05; }
+.kx-wall-msg { margin: 0 0 26px; color: var(--muted); font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
+.kx-wall-staff { padding: 6px 0; border: 0; background: none; color: #6d667a; cursor: pointer; font: 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.kx-wall-staff:hover { color: var(--cyan); }
+.kx-wall-form { display: grid; gap: 10px; text-align: left; }
+.kx-wall-form input { min-height: 44px; padding: 10px 12px; border: 1px solid rgba(186, 145, 255, .25); background: rgba(7, 6, 11, .85); color: var(--text); font-size: 13px; }
+.kx-wall-form input:focus { border-color: var(--purple-bright); outline: none; box-shadow: 0 0 20px rgba(161, 106, 255, .25); }
+.kx-wall-err { min-height: 18px; margin: 0; color: #ff9d9d; font-size: 12px; }
+.kx-announce {
+  position: fixed; z-index: 16; left: 50%; bottom: 22px; display: flex; align-items: center; gap: 12px; max-width: min(92vw, 640px);
+  padding: 11px 14px 11px 16px; transform: translateX(-50%); border: 1px solid rgba(94, 242, 255, .4);
+  background: rgba(6, 12, 18, .92); backdrop-filter: blur(10px); color: #d9fbff; font-size: 13px; line-height: 1.5;
+  box-shadow: 0 0 40px rgba(94, 242, 255, .15); animation: kx-wall-in .6s .3s var(--ease) both;
+}
+.kx-announce .open-dot { flex-shrink: 0; }
+.kx-announce button { margin-left: 4px; border: 0; background: none; color: #8fbfc7; cursor: pointer; font-size: 20px; line-height: 1; }
+.kx-announce button:hover { color: #fff; }
+.kx-maint-pill {
+  position: fixed; z-index: 16; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 9px; padding: 9px 13px;
+  border: 1px solid rgba(255, 94, 200, .55); background: rgba(24, 6, 18, .92); color: #ffd3ef; font: 10px var(--mono); letter-spacing: .08em;
+  text-transform: uppercase; box-shadow: 0 0 30px rgba(255, 94, 200, .2);
+}
+.kx-maint-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--pink); box-shadow: 0 0 10px var(--pink); animation: kx-pulse 1.4s infinite; }
+.kx-maint-pill a { color: #fff; }
+.nav-links a[data-kx-admin] { color: var(--pink); }
+
 @media (max-width: 700px) {
   .hud-link { display: none; }
   .nav { min-height: 64px; }

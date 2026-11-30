@@ -7,7 +7,7 @@ RUN npm install --omit=dev
 
 COPY server.js ./
 COPY bot ./bot
-COPY index.html dashboard.html portal.css dashboard.css portal.js dashboard.js config.js ./
+COPY index.html dashboard.html admin.html portal.css dashboard.css admin.css kx-theme.css kx-home.css portal.js dashboard.js admin.js kx-boot.js kx-fx.js demo-form.js config.js ./
 
 RUN mkdir -p /app/data/uploads
 

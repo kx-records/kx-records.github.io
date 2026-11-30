@@ -111,6 +111,7 @@
 
   const labelFor = (url) => {
     if (/dashboard/i.test(url.pathname)) return "Dashboard";
+    if (/admin\.html$/i.test(url.pathname)) return "Control room";
     if (url.pathname === "/" || /index\.html$/.test(url.pathname)) return "Home";
     return "";
   };
@@ -372,6 +373,98 @@
       b.addEventListener("pointerleave", () => { b.style.translate = ""; });
     });
   }
+
+  /* ------------------------------------------------------------------
+     Site status: maintenance screen, announcement bar, admin shortcut.
+     Display only — the server enforces maintenance, blocks and admin access.
+     ------------------------------------------------------------------ */
+  (async function siteStatus() {
+    if (/admin\.html$/i.test(location.pathname)) return;
+    const API = String(window.KX_API_BASE_URL || "").replace(/\/$/, "");
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    let status, me = {};
+    try {
+      const r = await fetch(API + "/api/site-status", { credentials: "include", cache: "no-store" });
+      const body = await r.json().catch(() => ({}));
+      if (r.status === 403 && body.blocked) { wall("Access restricted", body.error || "Access from your network has been restricted.", false); return; }
+      if (!r.ok) return;
+      status = body;
+      me = await fetch(API + "/api/me", { credentials: "include", cache: "no-store" }).then((x) => x.json()).catch(() => ({}));
+    } catch (_) { return; } // server asleep/unreachable: never block the site on this
+
+    // Admin shortcut (button only appears for the admin account; the server re-checks every request).
+    if (me.isAdmin) {
+      const host = $(".dashboard-actions") || $(".nav-links");
+      if (host && !$("[data-kx-admin]", host)) {
+        const a = document.createElement("a");
+        a.href = "admin.html"; a.setAttribute("data-kx-admin", "");
+        a.textContent = "Admin";
+        if (host.classList.contains("dashboard-actions")) { a.className = "button button-outline button-small"; host.insertBefore(a, host.firstChild); }
+        else host.appendChild(a);
+      }
+      if (status.maintenance) {
+        const pill = document.createElement("div");
+        pill.className = "kx-maint-pill";
+        pill.innerHTML = '<i></i> Maintenance ON — only you can use the site. <a href="admin.html">Control room</a>';
+        document.body.appendChild(pill);
+      }
+    }
+
+    if (status.maintenance && !me.isAdmin) {
+      wall("Down for maintenance", status.message || "We'll be back shortly.", true);
+      return;
+    }
+
+    if (status.announcement && !sessionStorage.getItem("kx-ann-" + status.announcement.length + status.announcement.slice(0, 12))) {
+      const key = "kx-ann-" + status.announcement.length + status.announcement.slice(0, 12);
+      const bar = document.createElement("div");
+      bar.className = "kx-announce";
+      bar.setAttribute("role", "status");
+      bar.innerHTML = '<span class="open-dot" aria-hidden="true"></span><span>' + esc(status.announcement) + '</span><button type="button" aria-label="Dismiss">×</button>';
+      $("button", bar).addEventListener("click", () => { try { sessionStorage.setItem(key, "1"); } catch (_) {} bar.remove(); });
+      document.body.appendChild(bar);
+    }
+
+    function wall(title, message, allowStaff) {
+      const el = document.createElement("div");
+      el.className = "kx-wall";
+      el.setAttribute("role", "alertdialog");
+      el.setAttribute("aria-modal", "true");
+      el.setAttribute("aria-labelledby", "kx-wall-title");
+      el.innerHTML =
+        '<div class="kx-wall-card">' +
+        '<div class="kx-wall-kx" aria-hidden="true">KX</div>' +
+        '<p class="eyebrow"><span class="open-dot" aria-hidden="true"></span> ' + (allowStaff ? "Signal paused" : "Access restricted") + '</p>' +
+        '<h2 id="kx-wall-title">' + esc(title) + '</h2>' +
+        '<p class="kx-wall-msg">' + esc(message) + '</p>' +
+        (allowStaff
+          ? '<button class="kx-wall-staff" type="button">Admin sign-in</button>' +
+            '<form class="kx-wall-form" hidden><input name="email" type="email" placeholder="Email" autocomplete="email" required>' +
+            '<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>' +
+            '<button class="button" type="submit">Sign in</button><p class="kx-wall-err" role="status"></p></form>'
+          : "") +
+        '</div>';
+      document.body.appendChild(el);
+      document.body.style.overflow = "hidden";
+      if (!allowStaff) return;
+      const form = $(".kx-wall-form", el);
+      $(".kx-wall-staff", el).addEventListener("click", (e) => { e.currentTarget.hidden = true; form.hidden = false; $("input", form).focus(); });
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const err = $(".kx-wall-err", form), btn = $("button", form);
+        btn.disabled = true; err.textContent = "";
+        try {
+          const r = await fetch(API + "/api/login", {
+            method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: form.email.value, password: form.password.value })
+          });
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(r.status === 503 ? "Only the site admin can sign in right now." : body.error || "Sign-in failed.");
+          location.reload();
+        } catch (error) { err.textContent = error.message; btn.disabled = false; }
+      });
+    }
+  })();
 
   /* ------------------------------------------------------------------
      Copy-to-clipboard buttons

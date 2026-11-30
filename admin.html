@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07070a">
+<title>Control Room — KX Records</title>
+<script src="kx-boot.js"></script>
+<link rel="stylesheet" href="portal.css">
+<link rel="stylesheet" href="dashboard.css">
+<link rel="stylesheet" href="kx-theme.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header class="dashboard-header">
+  <nav class="dashboard-nav wrap" aria-label="Admin navigation">
+    <a class="brand" href="/" aria-label="KX Records home">
+      <span class="brand-mark" aria-hidden="true">KX</span>
+      <span class="brand-name">KX RECORDS</span>
+    </a>
+    <div class="dashboard-actions">
+      <span class="dashboard-session" id="session-status">Checking access…</span>
+      <a class="button button-outline button-small" href="dashboard.html">Dashboard</a>
+      <button class="button button-outline button-small" id="logout-button" type="button">Sign out</button>
+    </div>
+  </nav>
+</header>
+
+<p class="ad-check wrap" id="admin-check" role="status">Verifying access…</p>
+
+<main class="dashboard-main wrap" id="admin-main" hidden>
+  <section class="dashboard-heading" data-reveal>
+    <p class="eyebrow" data-scramble>Restricted // admin only</p>
+    <h1>Control room</h1>
+    <p>Site-wide switches, blocks and audit trail. Every change is logged.</p>
+  </section>
+
+  <div class="ad-banner" id="ad-maint-banner" hidden>
+    <span class="open-dot" aria-hidden="true"></span>
+    <strong>Maintenance mode is ON.</strong> Visitors see the maintenance screen and the API rejects everyone except you.
+  </div>
+
+  <section class="ad-stats" id="ad-stats" aria-label="Overview"></section>
+
+  <section class="dashboard-section" aria-labelledby="ad-site-title" data-reveal>
+    <div class="dashboard-section-head">
+      <h2 id="ad-site-title">Site controls</h2>
+      <button class="button button-outline button-small" id="ad-refresh" type="button">Refresh</button>
+    </div>
+    <div class="ad-body">
+      <div class="ad-control ad-control-danger">
+        <div class="ad-control-text">
+          <h3>Maintenance mode</h3>
+          <p>Shows a maintenance screen to everyone and blocks the API for all accounts except yours.</p>
+        </div>
+        <button class="ad-switch" id="sw-maintenance" type="button" role="switch" aria-checked="false" aria-label="Maintenance mode"><i></i></button>
+      </div>
+      <div class="field ad-wide">
+        <label for="ad-message">Maintenance message <span>(shown to visitors, max 500 characters)</span></label>
+        <textarea id="ad-message" maxlength="500" rows="2"></textarea>
+        <div class="ad-inline"><button class="button button-small" id="ad-save-message" type="button">Save message</button></div>
+      </div>
+
+      <div class="ad-control">
+        <div class="ad-control-text"><h3>New registrations</h3><p>Turn off to stop anyone creating a new account.</p></div>
+        <button class="ad-switch" id="sw-registrations" type="button" role="switch" aria-checked="true" aria-label="New registrations open"><i></i></button>
+      </div>
+      <div class="ad-control">
+        <div class="ad-control-text"><h3>Demo submissions</h3><p>Turn off to pause new demo uploads and links.</p></div>
+        <button class="ad-switch" id="sw-submissions" type="button" role="switch" aria-checked="true" aria-label="Demo submissions open"><i></i></button>
+      </div>
+
+      <div class="field ad-wide">
+        <label for="ad-announcement">Site announcement <span>(small notice shown to visitors, max 300 characters)</span></label>
+        <input id="ad-announcement" maxlength="300" placeholder="e.g. New releases drop Friday!">
+        <div class="ad-inline">
+          <button class="button button-small" id="ad-save-announcement" type="button">Publish</button>
+          <button class="button button-outline button-small" id="ad-clear-announcement" type="button">Clear</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="dashboard-section" aria-labelledby="ad-block-title" data-reveal>
+    <div class="dashboard-section-head">
+      <h2 id="ad-block-title">Blocks</h2>
+      <p class="demo-meta" id="ad-yourip"></p>
+    </div>
+    <div class="ad-body">
+      <form class="ad-blockform" id="ad-blockform">
+        <div class="field">
+          <label for="ad-kind">Type</label>
+          <select id="ad-kind"><option value="email">Email (account)</option><option value="ip">IP / range</option></select>
+        </div>
+        <div class="field">
+          <label for="ad-value">Value</label>
+          <input id="ad-value" required maxlength="254" placeholder="person@example.com" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="ad-reason">Reason <span>(optional)</span></label>
+          <input id="ad-reason" maxlength="200" placeholder="e.g. spam submissions" autocomplete="off">
+        </div>
+        <button class="button" type="submit">Block</button>
+      </form>
+      <p class="field-hint">Blocking an email signs that user out, stops login and stops re-registration. IP rules accept one address or a CIDR range like 203.0.113.0/24 and apply to the whole API.</p>
+      <div class="ad-list" id="ad-blocks"></div>
+    </div>
+  </section>
+
+  <section class="dashboard-section" aria-labelledby="ad-users-title" data-reveal>
+    <div class="dashboard-section-head">
+      <h2 id="ad-users-title">Accounts</h2>
+      <div class="field ad-search"><label class="visually-hidden" for="ad-search">Search accounts</label><input id="ad-search" type="search" placeholder="Search name, email, role…" autocomplete="off"></div>
+    </div>
+    <div class="ad-body"><div class="ad-list" id="ad-users"></div></div>
+  </section>
+
+  <section class="dashboard-section ad-danger" aria-labelledby="ad-danger-title" data-reveal>
+    <div class="dashboard-section-head"><h2 id="ad-danger-title">Danger zone</h2></div>
+    <div class="ad-body">
+      <div class="ad-control">
+        <div class="ad-control-text"><h3>Sign out everyone</h3><p>Ends every other login session immediately. Yours stays active.</p></div>
+        <button class="button button-outline" id="ad-signout-all" type="button">Sign out all</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="dashboard-section" aria-labelledby="ad-log-title" data-reveal>
+    <div class="dashboard-section-head"><h2 id="ad-log-title">Activity log</h2><p class="demo-meta">Latest 60 admin actions</p></div>
+    <div class="ad-body"><div class="ad-log" id="ad-log"></div></div>
+  </section>
+</main>
+
+<div class="ad-toast" id="ad-toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="admin.js"></script>
+<script src="kx-fx.js"></script>
+</body>
+</html>
